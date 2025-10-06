@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Sweep learning rate runs. Appends results to sweep_results_lr.csv in RL_SAVE_PATH.
+# Usage: bash scripts/sweep_lr.sh [--res 32|64]
+
+# --- Common settings ---
+: "${RL_SAVE_PATH:=/depot/sbagchi/data/josh/RL/FindAndDefeatZerglings/runs/}"
+: "${SC2PATH:=/home/jmckerra/StarCraftII}"
+: "${PYTORCH_CUDA_ALLOC_CONF:=expandable_segments:True}"
+: "${RES:=32}"   # default to 32 unless overridden via --res or env
+
+export SC2PATH PYTORCH_CUDA_ALLOC_CONF
+
+# Allow optional --res flag
+if [[ "${1:-}" == "--res" && -n "${2:-}" ]]; then
+  RES="$2"; shift 2
+fi
+
+# Training constants for this sweep
+export RL_NUM_EPISODES=1200
+export RL_BATCH_SIZE=8
+export RL_SCREEN_RES="$RES"
+export RL_MINIMAP_RES="$RES"
+export RL_REPLAY_MEMORY_SIZE=50000
+export RL_EPS_START=0.90
+export RL_EPS_END=0.05
+export RL_EPS_DECAY=50000
+export RL_TARGET_UPDATE_FREQ=100
+export RL_STEP_MUL=8
+export RL_SEED=4
+
+CSV="$RL_SAVE_PATH/sweep_results_lr.csv"
+if [[ ! -f "$CSV" ]]; then
+  echo "timestamp_utc,run_id,lr,eps_decay,target_update,win_rate,avg_reward,artifacts_path" > "$CSV"
+fi
+
+lrs=(0.00005 0.0001 0.00025)
+
+for lr in "${lrs[@]}"; do
+  export RL_LEARNING_RATE="$lr"
+  export RL_RUN_ID="$(date -u +%Y%m%d_%H%M%S)_sweepA_lr_${lr//./p}"
+  run_dir="$RL_SAVE_PATH/$RL_RUN_ID"
+  mkdir -p "$run_dir"
+
+  echo "[INFO] Starting LR=$lr -> $RL_RUN_ID (RES=$RES)"
+  python -u training_split.py 2>&1 | tee "$run_dir/train.log"
+
+  # Append results from the JSON produced by training_split.py
+  python - "$CSV" "$RL_RUN_ID" "$lr" "$RL_EPS_DECAY" "$RL_TARGET_UPDATE_FREQ" "$run_dir" <<'PY'
+import json, os, sys, datetime
+csv_path, run_id, lr, eps_decay, tuf, run_dir = sys.argv[1:]
+res_path = os.path.join(run_dir, 'eval', 'test_results.json')
+now = datetime.datetime.utcnow().isoformat() + 'Z'
+win_rate = avg_reward = ''
+try:
+    with open(res_path) as f:
+        data = json.load(f)
+    win_rate = data.get('win_rate', '')
+    avg_reward = data.get('avg_reward', '')
+except Exception as e:
+    pass
+with open(csv_path, 'a') as f:
+    f.write(f"{now},{run_id},{lr},{eps_decay},{tuf},{win_rate},{avg_reward},{run_dir}\n")
+PY
+
+echo "[INFO] Completed $RL_RUN_ID";
+
+done
