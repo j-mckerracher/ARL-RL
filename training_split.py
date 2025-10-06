@@ -18,6 +18,7 @@ import matplotlib.pyplot as plt
 from absl import app
 from datetime import datetime
 from torch.cuda.amp import GradScaler
+from torch.optim.lr_scheduler import CosineAnnealingLR, StepLR
 
 # ==============================
 # Config (Updated Action Space)
@@ -27,6 +28,14 @@ class Config:
     LOG_DIR = "/depot/sbagchi/data/josh/RL/FindAndDefeatZerglings/logs"
     SEED = 42
     DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+
+    # Stage E1 flags
+    USE_DOUBLE_DQN = True
+    LR_SCHEDULER = "cosine"  # options: "none", "cosine", "step"
+    SCHEDULER_TMAX = None     # defaults to NUM_EPISODES when None
+    MIN_LR = 1e-6
+    STEP_LR_STEP_SIZE = 1000
+    STEP_LR_GAMMA = 0.5
 
     MAP_NAME = "FindAndDefeatZerglings"
     STEP_MUL = 8
@@ -299,6 +308,15 @@ class DQNAgent:
         self.steps_done = 0
         self.scaler = GradScaler()
 
+        # LR Scheduler (Stage E1)
+        self.scheduler = None
+        if getattr(config, 'LR_SCHEDULER', 'none') and config.LR_SCHEDULER.lower() != 'none':
+            if config.LR_SCHEDULER.lower() == 'cosine':
+                tmax = config.SCHEDULER_TMAX or config.NUM_EPISODES
+                self.scheduler = CosineAnnealingLR(self.optimizer, T_max=tmax, eta_min=config.MIN_LR)
+            elif config.LR_SCHEDULER.lower() == 'step':
+                self.scheduler = StepLR(self.optimizer, step_size=config.STEP_LR_STEP_SIZE, gamma=config.STEP_LR_GAMMA)
+
     def _preprocess_state(self, obs):
         if obs is None:
             screen = np.zeros((len(self.feature_screen_channels), self.res, self.res), dtype=np.float32)
@@ -483,12 +501,29 @@ class DQNAgent:
         )
 
         with torch.no_grad():
-            q_action_next, q_spatial_next = self.target_net(next_state_screen_b,
-                                                             next_state_minimap_b,
-                                                             next_state_non_spatial_b)
-            q_action_next_max = q_action_next.max(1)[0]
-            q_spatial_next_max = q_spatial_next.max(1)[0]
-            next_state_value = torch.max(q_action_next_max, q_spatial_next_max)
+            if getattr(self.config, 'USE_DOUBLE_DQN', False):
+                # Double DQN: select via policy_net, evaluate via target_net
+                q_action_next_pol, q_spatial_next_pol = self.policy_net(next_state_screen_b,
+                                                                        next_state_minimap_b,
+                                                                        next_state_non_spatial_b)
+                best_ns_idx = q_action_next_pol.argmax(1)  # [B]
+                best_sp_idx = q_spatial_next_pol.argmax(1)  # [B]
+
+                q_action_next_tgt, q_spatial_next_tgt = self.target_net(next_state_screen_b,
+                                                                         next_state_minimap_b,
+                                                                         next_state_non_spatial_b)
+                best_ns_q_tgt = q_action_next_tgt.gather(1, best_ns_idx.unsqueeze(1)).squeeze(1)
+                best_sp_q_tgt = q_spatial_next_tgt.gather(1, best_sp_idx.unsqueeze(1)).squeeze(1)
+                next_state_value = torch.max(best_ns_q_tgt, best_sp_q_tgt)
+            else:
+                # Vanilla DQN target
+                q_action_next, q_spatial_next = self.target_net(next_state_screen_b,
+                                                                 next_state_minimap_b,
+                                                                 next_state_non_spatial_b)
+                q_action_next_max = q_action_next.max(1)[0]
+                q_spatial_next_max = q_spatial_next.max(1)[0]
+                next_state_value = torch.max(q_action_next_max, q_spatial_next_max)
+
             next_state_value[done_b] = 0.0
 
         expected_q = (next_state_value * self.config.GAMMA) + reward_b
@@ -624,6 +659,10 @@ def main(unused_argv):
     _sys.excepthook = _excepthook
 
     logging.info("Run starting. Saving effective config and env snapshot.")
+    logging.info(f"DoubleDQN: {getattr(config, 'USE_DOUBLE_DQN', False)}; "
+                 f"Scheduler: {getattr(config, 'LR_SCHEDULER', 'none')} "
+                 f"(T_max={getattr(config, 'SCHEDULER_TMAX', None) or config.NUM_EPISODES}, "
+                 f"min_lr={getattr(config, 'MIN_LR', None)})")
     # Save effective run configuration and env snapshot for traceability
     save_run_config(config)
     logging.info(f"Config saved to {os.path.join(config.SAVE_PATH, 'config.json')}")
@@ -728,6 +767,13 @@ def main(unused_argv):
 
             if (ep + 1) % config.TARGET_UPDATE_FREQ == 0:
                 agent.target_net.load_state_dict(agent.policy_net.state_dict())
+
+            # LR scheduler step per episode (Stage E1)
+            if agent.scheduler is not None:
+                agent.scheduler.step()
+                if (ep + 1) % 100 == 0:
+                    current_lr = agent.optimizer.param_groups[0]['lr']
+                    logging.info(f"LR scheduler step: episode={ep+1}, lr={current_lr:.6e}")
 
             if (ep + 1) % 100 == 0:
                 torch.save(agent.policy_net.state_dict(),
