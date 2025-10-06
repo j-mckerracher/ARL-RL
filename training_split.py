@@ -17,7 +17,7 @@ import logging
 import matplotlib.pyplot as plt
 from absl import app
 from datetime import datetime
-from torch.cuda.amp import GradScaler
+# using torch.amp.GradScaler('cuda') for mixed precision
 from torch.optim.lr_scheduler import CosineAnnealingLR, StepLR
 
 # ==============================
@@ -147,6 +147,9 @@ def override_from_env(config: Config):
     config.LEARNING_RATE = get_env('RL_LEARNING_RATE', float, config.LEARNING_RATE)
     config.REPLAY_MEMORY_SIZE = get_env('RL_REPLAY_MEMORY_SIZE', int, config.REPLAY_MEMORY_SIZE)
 
+    # Tests
+    config.NUM_TEST_EPISODES = get_env('RL_NUM_TEST_EPISODES', int, config.NUM_TEST_EPISODES)
+
     # Env/obs params
     config.STEP_MUL = get_env('RL_STEP_MUL', int, config.STEP_MUL)
     config.SCREEN_RESOLUTION = get_env('RL_SCREEN_RES', int, config.SCREEN_RESOLUTION)
@@ -157,6 +160,23 @@ def override_from_env(config: Config):
     config.REWARD_MOVE_CLOSER = get_env('RL_MOVE_CLOSER_REWARD', float, config.REWARD_MOVE_CLOSER)
     config.REWARD_KILL_UNIT = get_env('RL_REWARD_KILL_UNIT', float, config.REWARD_KILL_UNIT)
     config.REWARD_DESTROY_BUILDING = get_env('RL_REWARD_DESTROY_BUILDING', float, config.REWARD_DESTROY_BUILDING)
+
+    # Stage E1 toggles (optional overrides)
+    v = os.getenv('RL_USE_DOUBLE_DQN')
+    if v is not None:
+        config.USE_DOUBLE_DQN = str(v).lower() in ('1', 'true', 'yes', 'on')
+    sched = os.getenv('RL_LR_SCHEDULER')
+    if sched:
+        config.LR_SCHEDULER = sched
+    v = os.getenv('RL_SCHEDULER_TMAX')
+    if v:
+        try:
+            config.SCHEDULER_TMAX = int(v)
+        except Exception:
+            pass
+    config.MIN_LR = get_env('RL_MIN_LR', float, config.MIN_LR)
+    config.STEP_LR_STEP_SIZE = get_env('RL_STEP_LR_STEP_SIZE', int, config.STEP_LR_STEP_SIZE)
+    config.STEP_LR_GAMMA = get_env('RL_STEP_LR_GAMMA', float, config.STEP_LR_GAMMA)
 
     # I/O
     sp = os.getenv('RL_SAVE_PATH')
@@ -306,7 +326,7 @@ class DQNAgent:
         self.optimizer = optim.Adam(self.policy_net.parameters(), lr=config.LEARNING_RATE)
         self.memory = ReplayMemory(config.REPLAY_MEMORY_SIZE)
         self.steps_done = 0
-        self.scaler = GradScaler()
+        self.scaler = torch.amp.GradScaler('cuda') if torch.cuda.is_available() else None
 
         # LR Scheduler (Stage E1)
         self.scheduler = None
@@ -379,7 +399,8 @@ class DQNAgent:
 
         # --- Exploitation ---
         with torch.no_grad():
-            action_q, spatial_q = self.policy_net(**state_tensors)
+            with torch.amp.autocast('cuda', enabled=(self.device.type == 'cuda')):
+                action_q, spatial_q = self.policy_net(**state_tensors)
 
             q_masked = action_q.clone().squeeze(0)
             mask = torch.ones_like(q_masked) * -1e9  # penalize unavailable actions
@@ -490,7 +511,8 @@ class DQNAgent:
         next_state_minimap_b = torch.from_numpy(np.array(batch.next_state_minimap)).to(self.device)
         next_state_non_spatial_b = torch.from_numpy(np.array(batch.next_state_non_spatial)).to(self.device)
 
-        q_action_all, q_spatial_all = self.policy_net(state_screen_b, state_minimap_b, state_non_spatial_b)
+        with torch.amp.autocast('cuda', enabled=(self.device.type == 'cuda')):
+            q_action_all, q_spatial_all = self.policy_net(state_screen_b, state_minimap_b, state_non_spatial_b)
         
         is_spatial_mask = (action_b.squeeze(1) == self.config.ACTION_ATTACK_SCREEN)
         
@@ -503,23 +525,26 @@ class DQNAgent:
         with torch.no_grad():
             if getattr(self.config, 'USE_DOUBLE_DQN', False):
                 # Double DQN: select via policy_net, evaluate via target_net
-                q_action_next_pol, q_spatial_next_pol = self.policy_net(next_state_screen_b,
-                                                                        next_state_minimap_b,
-                                                                        next_state_non_spatial_b)
+                with torch.amp.autocast('cuda', enabled=(self.device.type == 'cuda')):
+                    q_action_next_pol, q_spatial_next_pol = self.policy_net(next_state_screen_b,
+                                                                            next_state_minimap_b,
+                                                                            next_state_non_spatial_b)
                 best_ns_idx = q_action_next_pol.argmax(1)  # [B]
                 best_sp_idx = q_spatial_next_pol.argmax(1)  # [B]
 
-                q_action_next_tgt, q_spatial_next_tgt = self.target_net(next_state_screen_b,
-                                                                         next_state_minimap_b,
-                                                                         next_state_non_spatial_b)
+                with torch.amp.autocast('cuda', enabled=(self.device.type == 'cuda')):
+                    q_action_next_tgt, q_spatial_next_tgt = self.target_net(next_state_screen_b,
+                                                                             next_state_minimap_b,
+                                                                             next_state_non_spatial_b)
                 best_ns_q_tgt = q_action_next_tgt.gather(1, best_ns_idx.unsqueeze(1)).squeeze(1)
                 best_sp_q_tgt = q_spatial_next_tgt.gather(1, best_sp_idx.unsqueeze(1)).squeeze(1)
                 next_state_value = torch.max(best_ns_q_tgt, best_sp_q_tgt)
             else:
                 # Vanilla DQN target
-                q_action_next, q_spatial_next = self.target_net(next_state_screen_b,
-                                                                 next_state_minimap_b,
-                                                                 next_state_non_spatial_b)
+                with torch.amp.autocast('cuda', enabled=(self.device.type == 'cuda')):
+                    q_action_next, q_spatial_next = self.target_net(next_state_screen_b,
+                                                                     next_state_minimap_b,
+                                                                     next_state_non_spatial_b)
                 q_action_next_max = q_action_next.max(1)[0]
                 q_spatial_next_max = q_spatial_next.max(1)[0]
                 next_state_value = torch.max(q_action_next_max, q_spatial_next_max)
@@ -530,10 +555,15 @@ class DQNAgent:
         loss = F.smooth_l1_loss(q_taken, expected_q)
 
         self.optimizer.zero_grad()
-        self.scaler.scale(loss).backward()
-        torch.nn.utils.clip_grad_norm_(self.policy_net.parameters(), 1.0)
-        self.scaler.step(self.optimizer)
-        self.scaler.update()
+        if self.scaler is not None:
+            self.scaler.scale(loss).backward()
+            torch.nn.utils.clip_grad_norm_(self.policy_net.parameters(), 1.0)
+            self.scaler.step(self.optimizer)
+            self.scaler.update()
+        else:
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(self.policy_net.parameters(), 1.0)
+            self.optimizer.step()
 
         return loss.item()
 

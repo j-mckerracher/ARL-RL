@@ -16,6 +16,7 @@ RES=32
 SEEDS=(4 6 8)
 EPISODES=10000
 
+ALLOW_ENV=0
 # --- Parse flags ---
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -25,6 +26,8 @@ while [[ $# -gt 0 ]]; do
       IFS=' ' read -r -a SEEDS <<< "$2"; shift 2 ;;
     --episodes)
       EPISODES="$2"; shift 2 ;;
+    --allow-env)
+      ALLOW_ENV=1; shift ;;
     *)
       echo "[ERR] Unknown argument: $1" >&2; exit 1 ;;
   esac
@@ -32,18 +35,32 @@ done
 
 export RL_SAVE_PATH RL_LOG_DIR SC2PATH PYTORCH_CUDA_ALLOC_CONF
 
-# --- E1 training parameters (enforced) ---
-export RL_NUM_EPISODES="$EPISODES"
-export RL_BATCH_SIZE=8
-export RL_SCREEN_RES="$RES"
-export RL_MINIMAP_RES="$RES"
-export RL_REPLAY_MEMORY_SIZE=100000
-export RL_EPS_START=0.90
-export RL_EPS_END=0.01
-export RL_EPS_DECAY=100000
-export RL_LEARNING_RATE=0.00005
-export RL_TARGET_UPDATE_FREQ=300
-export RL_STEP_MUL=16
+# --- E1 training parameters (with optional env override) ---
+if [[ "$ALLOW_ENV" -eq 1 ]]; then
+  : "${RL_NUM_EPISODES:=$EPISODES}"
+  : "${RL_BATCH_SIZE:=8}"
+  : "${RL_SCREEN_RES:=$RES}"
+  : "${RL_MINIMAP_RES:=$RES}"
+  : "${RL_REPLAY_MEMORY_SIZE:=100000}"
+  : "${RL_EPS_START:=0.90}"
+  : "${RL_EPS_END:=0.01}"
+  : "${RL_EPS_DECAY:=100000}"
+  : "${RL_LEARNING_RATE:=0.00005}"
+  : "${RL_TARGET_UPDATE_FREQ:=300}"
+  : "${RL_STEP_MUL:=16}"
+else
+  export RL_NUM_EPISODES="$EPISODES"
+  export RL_BATCH_SIZE=8
+  export RL_SCREEN_RES="$RES"
+  export RL_MINIMAP_RES="$RES"
+  export RL_REPLAY_MEMORY_SIZE=100000
+  export RL_EPS_START=0.90
+  export RL_EPS_END=0.01
+  export RL_EPS_DECAY=100000
+  export RL_LEARNING_RATE=0.00005
+  export RL_TARGET_UPDATE_FREQ=300
+  export RL_STEP_MUL=16
+fi
 
 # Stage E1 flags are defaults in code (USE_DOUBLE_DQN=True, LR_SCHEDULER=cosine)
 # We log the effective configuration below as a sanity check.
