@@ -10,7 +10,7 @@ set -euo pipefail
 : "${RL_SAVE_PATH:=/depot/sbagchi/data/josh/RL/FindAndDefeatZerglings/results_split_advanced}"
 : "${RL_LOG_DIR:=/depot/sbagchi/data/josh/RL/FindAndDefeatZerglings/logs}"
 : "${SC2PATH:=/home/jmckerra/StarCraftII}"
-: "${PYTORCH_CUDA_ALLOC_CONF:=expandable_segments:True}"
+: "${PYTORCH_CUDA_ALLOC_CONF:=expandable_segments:True,garbage_collection_threshold:0.7,max_split_size_mb:128}"
 
 RES=32
 SEEDS=(4 6 8)
@@ -38,7 +38,7 @@ export RL_SAVE_PATH RL_LOG_DIR SC2PATH PYTORCH_CUDA_ALLOC_CONF
 # --- E1 training parameters (with optional env override) ---
 if [[ "$ALLOW_ENV" -eq 1 ]]; then
   : "${RL_NUM_EPISODES:=$EPISODES}"
-  : "${RL_BATCH_SIZE:=8}"
+  : "${RL_BATCH_SIZE:=4}"  # Reduced from 8 for memory safety on contended GPUs
   : "${RL_SCREEN_RES:=$RES}"
   : "${RL_MINIMAP_RES:=$RES}"
   : "${RL_REPLAY_MEMORY_SIZE:=100000}"
@@ -50,7 +50,7 @@ if [[ "$ALLOW_ENV" -eq 1 ]]; then
   : "${RL_STEP_MUL:=16}"
 else
   export RL_NUM_EPISODES="$EPISODES"
-  export RL_BATCH_SIZE=8
+  export RL_BATCH_SIZE=4  # Reduced from 8 for memory safety on contended GPUs
   export RL_SCREEN_RES="$RES"
   export RL_MINIMAP_RES="$RES"
   export RL_REPLAY_MEMORY_SIZE=100000
@@ -64,7 +64,7 @@ fi
 
 # Stage E1 flags are defaults in code (USE_DOUBLE_DQN=True, LR_SCHEDULER=cosine)
 # We log the effective configuration below as a sanity check.
-echo "[CFG] E1 run: RES=$RES EPISODES=$EPISODES REPLAY=100k LR=5e-5 EPS=(0.9→0.01 @100k) TUF=300 STEP_MUL=16"
+echo "[CFG] E1 run: RES=$RES EPISODES=$EPISODES BATCH=${RL_BATCH_SIZE} REPLAY=100k LR=5e-5 EPS=(0.9→0.01 @100k) TUF=300 STEP_MUL=16"
 
 echo "[INFO] Seeds: ${SEEDS[*]}"
 

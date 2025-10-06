@@ -327,6 +327,24 @@ class DQNAgent:
         self.memory = ReplayMemory(config.REPLAY_MEMORY_SIZE)
         self.steps_done = 0
         self.scaler = torch.amp.GradScaler('cuda') if torch.cuda.is_available() else None
+        
+        # Force optimizer state initialization with a dummy backward pass
+        # This preallocates Adam's momentum buffers to avoid OOM during first real step
+        if torch.cuda.is_available():
+            logging.info("Preallocating optimizer state to avoid OOM...")
+            dummy_screen = torch.zeros(1, screen_channels, self.res, self.res, device=self.device)
+            dummy_minimap = torch.zeros(1, minimap_channels, self.res, self.res, device=self.device)
+            dummy_nonspatial = torch.zeros(1, self.non_spatial_dim, device=self.device)
+            with torch.amp.autocast('cuda'):
+                _, _ = self.policy_net(dummy_screen, dummy_minimap, dummy_nonspatial)
+            dummy_loss = self.policy_net.action_head.weight.sum()
+            self.optimizer.zero_grad()
+            dummy_loss.backward()
+            self.optimizer.step()
+            self.optimizer.zero_grad()
+            del dummy_screen, dummy_minimap, dummy_nonspatial, dummy_loss
+            torch.cuda.empty_cache()
+            logging.info("Optimizer state preallocation complete.")
 
         # LR Scheduler (Stage E1)
         self.scheduler = None
