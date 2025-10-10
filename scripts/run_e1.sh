@@ -9,7 +9,7 @@
 #SBATCH --error=e1_training_%j.err
 # Resources (override at submit-time as needed)
 #SBATCH --ntasks=1
-#SBATCH --gpus-per-task=1
+#SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=50G
 # Partition and QoS (override at submit-time if needed)

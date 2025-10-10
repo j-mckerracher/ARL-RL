@@ -33,7 +33,7 @@ slist
 bash scripts/submit_e1_job.sh --account <your_account>
 
 # Submit with custom SLURM settings
-bash scripts/submit_e1_job.sh --account <your_account> --time 08:00:00 --partition a30 --qos standby
+bash scripts/submit_e1_job.sh --account <your_account> --time 08:00:00 --partition a30 --qos standby --gpus 1
 
 # Submit with custom training parameters
 bash scripts/submit_e1_job.sh --account <your_account> --res 64 --seeds "4 6" --episodes 5000
@@ -60,7 +60,7 @@ The job script includes the following SBATCH defaults (you can override them at 
 #SBATCH --output=e1_training_%j.out     # %j = job ID
 #SBATCH --error=e1_training_%j.err
 #SBATCH --ntasks=1                    # One task
-#SBATCH --gpus-per-task=1             # One GPU per task
+#SBATCH --gres=gpu:1                  # Request one GPU
 #SBATCH --cpus-per-task=4             # CPU cores per task
 #SBATCH --mem=50G                     # Memory per job
 #SBATCH --partition=a30               # Default GPU partition (override if needed)

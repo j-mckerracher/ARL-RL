@@ -12,7 +12,7 @@
 #   --partition NAME    GPU partition (default: a30)
 #   --qos NAME          QoS policy (default: standby)
 #   --ntasks N          Tasks (default: 1)
-#   --gpus-per-task N   GPUs per task (default: 1)
+#   --gpus N            GPUs total (default: 1)
 #   --cpus-per-task N   CPUs per task (default: 4)
 #   --mem SIZE          Memory (default: 50G)
 #   --res RES           Set resolution 32|64 (default: 32)
@@ -29,7 +29,7 @@ PARTITION="a30"
 QOS="standby"
 ACCOUNT=""   # REQUIRED on Gilbreth; set with --account
 NTASKS=1
-GPUS_PER_TASK=1
+GPUS=1
 CPUS_PER_TASK=4
 MEM="50G"
 RES=32
@@ -51,8 +51,8 @@ while [[ $# -gt 0 ]]; do
             QOS="$2"; shift 2 ;;
         --ntasks)
             NTASKS="$2"; shift 2 ;;
-        --gpus-per-task)
-            GPUS_PER_TASK="$2"; shift 2 ;;
+        --gpus)
+            GPUS="$2"; shift 2 ;;
         --cpus-per-task)
             CPUS_PER_TASK="$2"; shift 2 ;;
         --mem)
@@ -101,8 +101,8 @@ if [[ ! "$NTASKS" =~ ^[1-9][0-9]*$ ]]; then
     echo "[ERROR] ntasks must be a positive integer, got: $NTASKS" >&2
     exit 1
 fi
-if [[ ! "$GPUS_PER_TASK" =~ ^[1-9][0-9]*$ ]]; then
-    echo "[ERROR] gpus-per-task must be a positive integer, got: $GPUS_PER_TASK" >&2
+if [[ ! "$GPUS" =~ ^[1-9][0-9]*$ ]]; then
+    echo "[ERROR] gpus must be a positive integer, got: $GPUS" >&2
     exit 1
 fi
 if [[ ! "$CPUS_PER_TASK" =~ ^[1-9][0-9]*$ ]]; then
@@ -130,7 +130,7 @@ SBATCH_CMD+=" --account=$ACCOUNT"
 SBATCH_CMD+=" --partition=$PARTITION"
 SBATCH_CMD+=" --qos=$QOS"
 SBATCH_CMD+=" --ntasks=$NTASKS"
-SBATCH_CMD+=" --gpus-per-task=$GPUS_PER_TASK"
+SBATCH_CMD+=" --gres=gpu:$GPUS"
 SBATCH_CMD+=" --cpus-per-task=$CPUS_PER_TASK"
 SBATCH_CMD+=" --mem=$MEM"
 SBATCH_CMD+=" $JOB_SCRIPT"
@@ -145,7 +145,7 @@ echo "Account:        $ACCOUNT"
 echo "Partition:      $PARTITION"
 echo "QOS:            $QOS"
 echo "ntasks:         $NTASKS"
-echo "gpus-per-task:  $GPUS_PER_TASK"
+echo "gpus:           $GPUS"
 echo "cpus-per-task:  $CPUS_PER_TASK"
 echo "mem:            $MEM"
 echo "Resolution:     ${RES}x${RES}"
