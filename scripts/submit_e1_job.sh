@@ -8,9 +8,13 @@
 #
 # Options:
 #   --time HH:MM:SS     Set job wall time (default: 12:00:00)
-#   --account QUEUE     Set SLURM account/queue (default: standby)
-#   --nodes N           Set number of nodes (default: 1)
-#   --gpus N            Set GPUs per node (default: 1)
+#   --account NAME      REQUIRED: SLURM account (find yours with `slist`)
+#   --partition NAME    GPU partition (default: a30)
+#   --qos NAME          QoS policy (default: standby)
+#   --ntasks N          Tasks (default: 1)
+#   --gpus-per-task N   GPUs per task (default: 1)
+#   --cpus-per-task N   CPUs per task (default: 4)
+#   --mem SIZE          Memory (default: 50G)
 #   --res RES           Set resolution 32|64 (default: 32)
 #   --seeds "S1 S2"     Set seeds (default: "4 6 8")
 #   --episodes N        Set episodes per seed (default: 10000)
@@ -92,15 +96,20 @@ if [[ ! "$TIME" =~ ^[0-9]{1,2}:[0-9]{2}:[0-9]{2}$ ]]; then
     exit 1
 fi
 
-if [[ ! "$NODES" =~ ^[1-9][0-9]*$ ]]; then
-    echo "[ERROR] Nodes must be a positive integer, got: $NODES" >&2
+# Validate numeric resource fields
+if [[ ! "$NTASKS" =~ ^[1-9][0-9]*$ ]]; then
+    echo "[ERROR] ntasks must be a positive integer, got: $NTASKS" >&2
     exit 1
 fi
-
-if [[ ! "$GPUS" =~ ^[1-9][0-9]*$ ]]; then
-    echo "[ERROR] GPUs must be a positive integer, got: $GPUS" >&2
+if [[ ! "$GPUS_PER_TASK" =~ ^[1-9][0-9]*$ ]]; then
+    echo "[ERROR] gpus-per-task must be a positive integer, got: $GPUS_PER_TASK" >&2
     exit 1
 fi
+if [[ ! "$CPUS_PER_TASK" =~ ^[1-9][0-9]*$ ]]; then
+    echo "[ERROR] cpus-per-task must be a positive integer, got: $CPUS_PER_TASK" >&2
+    exit 1
+fi
+# MEM can be values like 50G; skip strict numeric check
 
 # Check if the job script exists
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" &> /dev/null && pwd)"
