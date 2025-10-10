@@ -7,10 +7,17 @@
 #SBATCH --job-name=E1_Training
 #SBATCH --output=e1_training_%j.out
 #SBATCH --error=e1_training_%j.err
-#SBATCH --nodes=1
-#SBATCH --gpus-per-node=1
+# Resources (override at submit-time as needed)
+#SBATCH --ntasks=1
+#SBATCH --gpus-per-task=1
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=50G
+# Partition and QoS (override at submit-time if needed)
+#SBATCH --partition=a30
+#SBATCH --qos=standby
+# IMPORTANT: Gilbreth requires a valid account. Do NOT hardcode here.
+# Pass your account at submit time, e.g. via: sbatch --account=<your_account> scripts/run_e1.sh
 #SBATCH --time=12:00:00
-#SBATCH --account=standby
 
 #==============================================================================
 #                        JOB COMMANDS

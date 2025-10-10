@@ -21,9 +21,13 @@ set -euo pipefail
 
 # Default values
 TIME="12:00:00"
-ACCOUNT="standby"
-NODES=1
-GPUS=1
+PARTITION="a30"
+QOS="standby"
+ACCOUNT=""   # REQUIRED on Gilbreth; set with --account
+NTASKS=1
+GPUS_PER_TASK=1
+CPUS_PER_TASK=4
+MEM="50G"
 RES=32
 SEEDS="4 6 8"
 EPISODES=10000
@@ -37,10 +41,18 @@ while [[ $# -gt 0 ]]; do
             TIME="$2"; shift 2 ;;
         --account)
             ACCOUNT="$2"; shift 2 ;;
-        --nodes)
-            NODES="$2"; shift 2 ;;
-        --gpus)
-            GPUS="$2"; shift 2 ;;
+        --partition)
+            PARTITION="$2"; shift 2 ;;
+        --qos)
+            QOS="$2"; shift 2 ;;
+        --ntasks)
+            NTASKS="$2"; shift 2 ;;
+        --gpus-per-task)
+            GPUS_PER_TASK="$2"; shift 2 ;;
+        --cpus-per-task)
+            CPUS_PER_TASK="$2"; shift 2 ;;
+        --mem)
+            MEM="$2"; shift 2 ;;
         --res)
             RES="$2"; shift 2 ;;
         --seeds)
@@ -65,6 +77,11 @@ if [[ $SHOW_HELP -eq 1 ]]; then
 fi
 
 # Validation
+if [[ -z "$ACCOUNT" ]]; then
+    echo "[ERROR] --account is required on Gilbreth. Find yours with: slist" >&2
+    exit 1
+fi
+
 if [[ ! "$RES" =~ ^(32|64)$ ]]; then
     echo "[ERROR] Resolution must be 32 or 64, got: $RES" >&2
     exit 1
@@ -98,10 +115,15 @@ fi
 # Build the sbatch command
 SBATCH_CMD="sbatch"
 SBATCH_CMD+=" --job-name=E1_Training_${RES}x${RES}"
+#SBATCH resources per Gilbreth guide
 SBATCH_CMD+=" --time=$TIME"
 SBATCH_CMD+=" --account=$ACCOUNT"
-SBATCH_CMD+=" --nodes=$NODES"
-SBATCH_CMD+=" --gpus-per-node=$GPUS"
+SBATCH_CMD+=" --partition=$PARTITION"
+SBATCH_CMD+=" --qos=$QOS"
+SBATCH_CMD+=" --ntasks=$NTASKS"
+SBATCH_CMD+=" --gpus-per-task=$GPUS_PER_TASK"
+SBATCH_CMD+=" --cpus-per-task=$CPUS_PER_TASK"
+SBATCH_CMD+=" --mem=$MEM"
 SBATCH_CMD+=" $JOB_SCRIPT"
 SBATCH_CMD+=" --res $RES"
 SBATCH_CMD+=" --seeds \"$SEEDS\""
@@ -110,9 +132,13 @@ SBATCH_CMD+=" --episodes $EPISODES"
 # Show configuration
 echo "====== SLURM Job Submission Configuration ======"
 echo "Time limit:     $TIME"
-echo "Account/Queue:  $ACCOUNT"
-echo "Nodes:          $NODES"
-echo "GPUs per node:  $GPUS"
+echo "Account:        $ACCOUNT"
+echo "Partition:      $PARTITION"
+echo "QOS:            $QOS"
+echo "ntasks:         $NTASKS"
+echo "gpus-per-task:  $GPUS_PER_TASK"
+echo "cpus-per-task:  $CPUS_PER_TASK"
+echo "mem:            $MEM"
 echo "Resolution:     ${RES}x${RES}"
 echo "Seeds:          $SEEDS"
 echo "Episodes:       $EPISODES"

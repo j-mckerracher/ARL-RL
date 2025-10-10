@@ -26,17 +26,20 @@ sbatch scripts/run_e1.sh --res 32 --seeds "4 6 8 10" --episodes 5000
 ### Option 2: Using the Wrapper (Recommended)
 
 ```bash
-# Submit with default parameters
-bash scripts/submit_e1_job.sh
+# Find your account (group name)
+slist
+
+# Submit with required account and defaults (A30/standby)
+bash scripts/submit_e1_job.sh --account <your_account>
 
 # Submit with custom SLURM settings
-bash scripts/submit_e1_job.sh --time 08:00:00 --account priority
+bash scripts/submit_e1_job.sh --account <your_account> --time 08:00:00 --partition a30 --qos standby
 
 # Submit with custom training parameters
-bash scripts/submit_e1_job.sh --res 64 --seeds "4 6" --episodes 5000
+bash scripts/submit_e1_job.sh --account <your_account> --res 64 --seeds "4 6" --episodes 5000
 
 # Dry run to see what would be submitted
-bash scripts/submit_e1_job.sh --dry-run --time 06:00:00 --res 64
+bash scripts/submit_e1_job.sh --account <your_account> --dry-run --time 06:00:00 --res 64
 
 # Get help
 bash scripts/submit_e1_job.sh --help
@@ -44,16 +47,26 @@ bash scripts/submit_e1_job.sh --help
 
 ## SLURM Configuration
 
-The job script includes the following SBATCH directives:
+Gilbreth requires that you specify an account, a partition, and (optionally) a QOS at submit time. Your account is your group’s account (not "standby"). Find it with:
+
+```
+slist
+```
+
+The job script includes the following SBATCH defaults (you can override them at submit time):
 
 ```bash
 #SBATCH --job-name=E1_Training
 #SBATCH --output=e1_training_%j.out     # %j = job ID
 #SBATCH --error=e1_training_%j.err
-#SBATCH --nodes=1                       # Single node
-#SBATCH --gpus-per-node=1              # One GPU per node
-#SBATCH --time=12:00:00                # 12 hour time limit
-#SBATCH --account=standby              # Default queue
+#SBATCH --ntasks=1                    # One task
+#SBATCH --gpus-per-task=1             # One GPU per task
+#SBATCH --cpus-per-task=4             # CPU cores per task
+#SBATCH --mem=50G                     # Memory per job
+#SBATCH --partition=a30               # Default GPU partition (override if needed)
+#SBATCH --qos=standby                 # Default QOS (override if needed)
+#SBATCH --time=12:00:00               # 12 hour time limit
+# NOTE: Do NOT hardcode your account in the script. Pass it at submit time.
 ```
 
 ## Environment Setup
