@@ -24,7 +24,7 @@
 set -euo pipefail
 
 # Default values
-TIME="12:00:00"
+TIME="2:00:00"
 PARTITION="a30"
 QOS="standby"
 ACCOUNT=""   # REQUIRED on Gilbreth; set with --account
