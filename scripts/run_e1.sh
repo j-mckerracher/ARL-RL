@@ -47,10 +47,28 @@ cd $SLURM_SUBMIT_DIR
 
 # Load necessary modules
 echo "[INFO] Loading modules..."
-module purge
-module load anaconda
+# Force purge to avoid leftover modules like xalt; don't fail if not present
+module --force purge || true
 
-# Activate the required conda environment
+# Load a conda-like module available on Gilbreth
+if module spider conda >/dev/null 2>&1; then
+  module load conda
+elif module spider anaconda3 >/dev/null 2>&1; then
+  module load anaconda3
+elif module spider miniconda3 >/dev/null 2>&1; then
+  module load miniconda3
+else
+  echo "[WARN] No conda-like module found via 'module spider'"
+fi
+
+# Initialize conda for non-interactive shell and activate the environment
+CONDA_ROOT=/depot/sbagchi/data/preeti/anaconda3
+if [[ -f "$CONDA_ROOT/etc/profile.d/conda.sh" ]]; then
+  source "$CONDA_ROOT/etc/profile.d/conda.sh"
+else
+  eval "$("$CONDA_ROOT/bin/conda" shell.bash hook)"
+fi
+
 echo "[INFO] Activating conda environment: /depot/sbagchi/data/preeti/anaconda3/envs/gpu"
 conda activate /depot/sbagchi/data/preeti/anaconda3/envs/gpu
 
