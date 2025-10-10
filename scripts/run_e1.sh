@@ -1,10 +1,60 @@
 #!/usr/bin/env bash
+
+#==============================================================================
+#                        SLURM SBATCH DIRECTIVES
+#==============================================================================
+#
+#SBATCH --job-name=E1_Training
+#SBATCH --output=e1_training_%j.out
+#SBATCH --error=e1_training_%j.err
+#SBATCH --nodes=1
+#SBATCH --gpus-per-node=1
+#SBATCH --time=12:00:00
+#SBATCH --account=standby
+
+#==============================================================================
+#                        JOB COMMANDS
+#==============================================================================
+
 set -euo pipefail
 
 # run_e1.sh — Stage E1 automation (Double DQN + LR scheduler) for seeds 4,6,8
 # Runs long trainings sequentially and appends results to e1_results.csv
 # Usage:
-#   bash scripts/run_e1.sh [--res 32|64] [--seeds "4 6 8"] [--episodes 10000]
+#   sbatch scripts/run_e1.sh [--res 32|64] [--seeds "4 6 8"] [--episodes 10000]
+# 
+# SLURM Job Submission:
+#   sbatch scripts/run_e1.sh
+#   sbatch --time=08:00:00 --account=priority scripts/run_e1.sh
+
+# Print SLURM job information
+echo "====== SLURM Job Information ======"
+echo "Job ID: $SLURM_JOBID"
+echo "Running on nodes: $SLURM_JOB_NODELIST"
+echo "Submitted from: $SLURM_SUBMIT_HOST"
+echo "Submit directory: $SLURM_SUBMIT_DIR"
+echo "====================================="
+
+# Change to the submission directory
+cd $SLURM_SUBMIT_DIR
+
+# Load necessary modules
+echo "[INFO] Loading modules..."
+module purge
+module load anaconda
+
+# Activate the required conda environment
+echo "[INFO] Activating conda environment: /depot/sbagchi/data/preeti/anaconda3/envs/gpu"
+conda activate /depot/sbagchi/data/preeti/anaconda3/envs/gpu
+
+# Verify environment activation
+echo "[INFO] Python path: $(which python)"
+echo "[INFO] Python version: $(python --version)"
+echo "[INFO] PyTorch available: $(python -c 'import torch; print(torch.__version__)' 2>/dev/null || echo 'Not available')"
+echo "[INFO] CUDA available: $(python -c 'import torch; print(torch.cuda.is_available())' 2>/dev/null || echo 'Cannot check')"
+if python -c 'import torch' 2>/dev/null && python -c 'import torch; torch.cuda.is_available()' 2>/dev/null; then
+    echo "[INFO] GPU devices: $(python -c 'import torch; print(torch.cuda.device_count())')"
+fi
 
 # --- Defaults (overridable via flags) ---
 : "${RL_SAVE_PATH:=/depot/sbagchi/data/josh/RL/FindAndDefeatZerglings/results_split_advanced}"
@@ -34,6 +84,63 @@ while [[ $# -gt 0 ]]; do
 done
 
 export RL_SAVE_PATH RL_LOG_DIR SC2PATH PYTORCH_CUDA_ALLOC_CONF
+
+# --- Pre-flight checks ---
+echo "[INFO] Performing pre-flight checks..."
+
+# Check if required directories exist
+if [[ ! -d "$RL_SAVE_PATH" ]]; then
+    echo "[ERROR] RL_SAVE_PATH directory not found: $RL_SAVE_PATH"
+    echo "[INFO] Creating directory: $RL_SAVE_PATH"
+    mkdir -p "$RL_SAVE_PATH" || { echo "[ERROR] Failed to create $RL_SAVE_PATH"; exit 1; }
+fi
+
+if [[ ! -d "$RL_LOG_DIR" ]]; then
+    echo "[INFO] Creating log directory: $RL_LOG_DIR"
+    mkdir -p "$RL_LOG_DIR" || { echo "[ERROR] Failed to create $RL_LOG_DIR"; exit 1; }
+fi
+
+# Check if StarCraft II path exists
+if [[ ! -d "$SC2PATH" ]]; then
+    echo "[ERROR] StarCraft II path not found: $SC2PATH"
+    echo "[ERROR] Please ensure StarCraft II is installed and SC2PATH is correct"
+    exit 1
+fi
+
+# Check if training script exists
+if [[ ! -f "training_split.py" ]]; then
+    echo "[ERROR] training_split.py not found in current directory"
+    echo "[INFO] Current directory: $(pwd)"
+    echo "[INFO] Available files: $(ls -la)"
+    exit 1
+fi
+
+# Check GPU availability
+if command -v nvidia-smi &> /dev/null; then
+    echo "[INFO] GPU Status:"
+    nvidia-smi --query-gpu=index,name,memory.free,memory.total --format=csv,noheader,nounits
+else
+    echo "[WARNING] nvidia-smi not available - cannot check GPU status"
+fi
+
+echo "[INFO] Pre-flight checks completed successfully"
+
+# --- Cleanup handler ---
+cleanup() {
+    local exit_code=$?
+    echo "[INFO] Job cleanup triggered (exit code: $exit_code)"
+    if [[ $exit_code -ne 0 ]]; then
+        echo "[ERROR] Job failed with exit code: $exit_code"
+        echo "[INFO] Job ID: $SLURM_JOBID"
+        echo "[INFO] Node: $SLURM_JOB_NODELIST"
+        echo "[INFO] Working directory: $(pwd)"
+        if command -v nvidia-smi &> /dev/null; then
+            echo "[INFO] Final GPU status:"
+            nvidia-smi --query-gpu=index,name,memory.free,memory.used --format=csv,noheader,nounits
+        fi
+    fi
+}
+trap cleanup EXIT
 
 # --- E1 training parameters (with optional env override) ---
 if [[ "$ALLOW_ENV" -eq 1 ]]; then
@@ -116,3 +223,25 @@ echo "[INFO] Completed $RL_RUN_ID";
 done
 
 echo "[DONE] Wrote results to $CSV"
+
+# --- Job completion summary ---
+echo ""
+echo "====== JOB COMPLETION SUMMARY ======"
+echo "Job ID: $SLURM_JOBID"
+echo "Completion time: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+echo "Seeds processed: ${SEEDS[*]}"
+echo "Episodes per seed: $EPISODES"
+echo "Resolution: ${RES}x${RES}"
+echo "Results CSV: $CSV"
+if [[ -f "$CSV" ]]; then
+    echo "CSV entries: $(tail -n +2 "$CSV" | wc -l)"
+    echo "Latest results:"
+    tail -n 3 "$CSV" | column -t -s ','
+else
+    echo "[WARNING] Results CSV not found: $CSV"
+fi
+echo "====================================="
+echo "Job completed successfully!"
+echo "Check SLURM output files:"
+echo "  - Standard output: e1_training_${SLURM_JOBID}.out"
+echo "  - Standard error:  e1_training_${SLURM_JOBID}.err"
