@@ -421,7 +421,9 @@ class DQNAgent:
                 action_q, spatial_q = self.policy_net(**state_tensors)
 
             q_masked = action_q.clone().squeeze(0)
-            mask = torch.ones_like(q_masked) * -1e9  # penalize unavailable actions
+            # Use a large negative that is safe under FP16 autocast to mask unavailable actions
+            neg_large = -1e4 if q_masked.dtype == torch.float16 else -1e9
+            mask = torch.full_like(q_masked, neg_large)
 
             # Only unmask actions that are available
             if actions.FUNCTIONS.no_op.id in available_actions:
@@ -444,7 +446,7 @@ class DQNAgent:
                 (('RecallControlGroup' in actions.FUNCTIONS._func_dict) and (actions.FUNCTIONS.RecallControlGroup.id in available_actions)) or
                 (actions.FUNCTIONS.Attack_screen.id in available_actions)
             ):
-                q_masked[self.config.ACTION_NO_OP] = -1e9
+                q_masked[self.config.ACTION_NO_OP] = neg_large
 
             best_ns_q, best_ns_action_idx = q_masked.max(0)
             best_s_q, best_s_arg = spatial_q.max(1)
