@@ -29,8 +29,9 @@ class Config:
     SEED = 42
     DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
-    # Stage E1 flags
+    # Stage E1/E2 flags
     USE_DOUBLE_DQN = True
+    USE_DUELING_DQN = True  # E2: enable dueling on non-spatial head
     LR_SCHEDULER = "cosine"  # options: "none", "cosine", "step"
     SCHEDULER_TMAX = None     # defaults to NUM_EPISODES when None
     MIN_LR = 1e-6
@@ -161,10 +162,13 @@ def override_from_env(config: Config):
     config.REWARD_KILL_UNIT = get_env('RL_REWARD_KILL_UNIT', float, config.REWARD_KILL_UNIT)
     config.REWARD_DESTROY_BUILDING = get_env('RL_REWARD_DESTROY_BUILDING', float, config.REWARD_DESTROY_BUILDING)
 
-    # Stage E1 toggles (optional overrides)
+    # Stage E1/E2 toggles (optional overrides)
     v = os.getenv('RL_USE_DOUBLE_DQN')
     if v is not None:
         config.USE_DOUBLE_DQN = str(v).lower() in ('1', 'true', 'yes', 'on')
+    v = os.getenv('RL_USE_DUELING_DQN')
+    if v is not None:
+        config.USE_DUELING_DQN = str(v).lower() in ('1', 'true', 'yes', 'on')
     sched = os.getenv('RL_LR_SCHEDULER')
     if sched:
         config.LR_SCHEDULER = sched
@@ -216,9 +220,10 @@ class ReplayMemory(object):
 # Network (Unchanged)
 # ==============================
 class DQN(nn.Module):
-    def __init__(self, screen_channels, minimap_channels, non_spatial_dim, num_actions, resolution):
+    def __init__(self, screen_channels, minimap_channels, non_spatial_dim, num_actions, resolution, use_dueling=False):
         super(DQN, self).__init__()
         self.res = resolution
+        self.use_dueling = use_dueling
 
         self.screen_conv = nn.Sequential(
             nn.Conv2d(screen_channels, 16, kernel_size=5, padding=2),
@@ -242,7 +247,12 @@ class DQN(nn.Module):
             nn.ReLU()
         )
 
-        self.action_head = nn.Linear(256, num_actions)
+        if self.use_dueling:
+            self.value_head = nn.Linear(256, 1)
+            self.advantage_head = nn.Linear(256, num_actions)
+        else:
+            self.action_head = nn.Linear(256, num_actions)
+        
         self.spatial_head = nn.Sequential(
             nn.Conv2d(32 + 32, 64, kernel_size=1),
             nn.ReLU(),
@@ -258,7 +268,12 @@ class DQN(nn.Module):
         ns_out = self.non_spatial_fc(non_spatial)
         combined = torch.cat((s_flat, m_flat, ns_out), dim=1)
         fc_out = self.combined_fc(combined)
-        action_q = self.action_head(fc_out)
+        if self.use_dueling:
+            v = self.value_head(fc_out)
+            a = self.advantage_head(fc_out)
+            action_q = v + (a - a.mean(dim=1, keepdim=True))
+        else:
+            action_q = self.action_head(fc_out)
 
         spatial_features = torch.cat((s, m), dim=1)
         spatial_q = self.spatial_head(spatial_features)
@@ -317,9 +332,9 @@ class DQNAgent:
         minimap_channels = len(self.feature_minimap_channels)
 
         self.policy_net = DQN(screen_channels, minimap_channels, self.non_spatial_dim,
-                              config.NUM_ACTIONS, self.res).to(self.device)
+                              config.NUM_ACTIONS, self.res, use_dueling=getattr(config, 'USE_DUELING_DQN', False)).to(self.device)
         self.target_net = DQN(screen_channels, minimap_channels, self.non_spatial_dim,
-                              config.NUM_ACTIONS, self.res).to(self.device)
+                              config.NUM_ACTIONS, self.res, use_dueling=getattr(config, 'USE_DUELING_DQN', False)).to(self.device)
         self.target_net.load_state_dict(self.policy_net.state_dict())
         self.target_net.eval()
 
@@ -336,13 +351,13 @@ class DQNAgent:
             dummy_minimap = torch.zeros(1, minimap_channels, self.res, self.res, device=self.device)
             dummy_nonspatial = torch.zeros(1, self.non_spatial_dim, device=self.device)
             with torch.amp.autocast('cuda'):
-                _, _ = self.policy_net(dummy_screen, dummy_minimap, dummy_nonspatial)
-            dummy_loss = self.policy_net.action_head.weight.sum()
+                action_q_dummy, spatial_q_dummy = self.policy_net(dummy_screen, dummy_minimap, dummy_nonspatial)
+            dummy_loss = action_q_dummy.sum() + spatial_q_dummy.sum()
             self.optimizer.zero_grad()
             dummy_loss.backward()
             self.optimizer.step()
             self.optimizer.zero_grad()
-            del dummy_screen, dummy_minimap, dummy_nonspatial, dummy_loss
+            del dummy_screen, dummy_minimap, dummy_nonspatial, dummy_loss, action_q_dummy, spatial_q_dummy
             torch.cuda.empty_cache()
             logging.info("Optimizer state preallocation complete.")
 
@@ -709,10 +724,13 @@ def main(unused_argv):
     _sys.excepthook = _excepthook
 
     logging.info("Run starting. Saving effective config and env snapshot.")
-    logging.info(f"DoubleDQN: {getattr(config, 'USE_DOUBLE_DQN', False)}; "
-                 f"Scheduler: {getattr(config, 'LR_SCHEDULER', 'none')} "
-                 f"(T_max={getattr(config, 'SCHEDULER_TMAX', None) or config.NUM_EPISODES}, "
-                 f"min_lr={getattr(config, 'MIN_LR', None)})")
+    logging.info(
+        f"DoubleDQN: {getattr(config, 'USE_DOUBLE_DQN', False)}; "
+        f"Dueling: {getattr(config, 'USE_DUELING_DQN', False)}; "
+        f"Scheduler: {getattr(config, 'LR_SCHEDULER', 'none')} "
+        f"(T_max={getattr(config, 'SCHEDULER_TMAX', None) or config.NUM_EPISODES}, "
+        f"min_lr={getattr(config, 'MIN_LR', None)})"
+    )
     # Save effective run configuration and env snapshot for traceability
     save_run_config(config)
     logging.info(f"Config saved to {os.path.join(config.SAVE_PATH, 'config.json')}")
